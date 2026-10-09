@@ -21,7 +21,7 @@ export type User = {
 };
 
 export function normalizeEmail(email: string): string {
-  return email;
+  return email.trim().toLowerCase();
 }
 
 export async function createUser(
@@ -38,7 +38,7 @@ export async function createUser(
         VALUES (?, ?, 'customer', ?)
       `,
     )
-    .run(email.trim().toLowerCase(), displayName, passwordHash);
+    .run(email, displayName, passwordHash);
 
   const user = findUserById(db, Number(result.lastInsertRowid));
   if (!user) {

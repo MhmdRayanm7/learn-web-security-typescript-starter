@@ -38,7 +38,7 @@ export async function createUser(
         VALUES (?, ?, 'customer', ?)
       `,
     )
-    .run(email, displayName, passwordHash);
+    .run(email.trim().toLowerCase(), displayName, passwordHash);
 
   const user = findUserById(db, Number(result.lastInsertRowid));
   if (!user) {

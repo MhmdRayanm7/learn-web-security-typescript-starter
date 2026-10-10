@@ -4,6 +4,9 @@ const SESSION_COOKIE_NAME = "session_id";
 
 const sessionCookieOptions = {
   path: "/",
+  httpOnly: true,
+  secure: true,
+  sameSite: "lax",
 } satisfies CookieOptions;
 
 type CookieSession = {
@@ -16,7 +19,7 @@ export function setSessionCookie(
   session: CookieSession,
 ): void {
   const expirationDate = new Date(session.expires_at);
-
+  
   const combinedOptions = {
     ...sessionCookieOptions,
     expires: expirationDate,

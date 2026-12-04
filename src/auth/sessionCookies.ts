@@ -19,7 +19,7 @@ export function setSessionCookie(
   session: CookieSession,
 ): void {
   const expirationDate = new Date(session.expires_at);
-  
+
   const combinedOptions = {
     ...sessionCookieOptions,
     expires: expirationDate,

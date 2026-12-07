@@ -8,7 +8,8 @@ import {
 } from "../auth/passwords.ts";
 import {
   createPasswordResetToken,
-  findPasswordResetToken,
+  validatePasswordResetToken,
+  resetPasswordWithToken,
 } from "../auth/passwordResetTokens.ts";
 import {
   clearSessionCookie,
@@ -42,7 +43,6 @@ import {
   findUserById,
   getTotpSecret,
   normalizeEmail,
-  updateUserPassword,
 } from "../auth/users.ts";
 import {
   renderLoginPage,
@@ -86,21 +86,28 @@ export function createAuthRouter(deps: Dependencies): Router {
       req.query.verification === "restart"
         ? VERIFICATION_RESTART_MESSAGE
         : undefined;
+
     res.type("html").send(renderLoginPage(error, returnTo));
   });
 
   router.get("/login/totp", (req, res) => {
     const challengeToken = getTotpLoginChallengeToken(req.header("cookie"));
+
     const challenge = challengeToken
       ? findTotpLoginChallenge(db, challengeToken)
       : undefined;
+
     const user = challenge ? findUserById(db, challenge.user_id) : undefined;
+
     if (!challengeToken || !challenge || !user?.has_totp) {
       if (challengeToken) {
         deleteTotpLoginChallenge(db, challengeToken);
       }
+
       clearTotpLoginChallengeCookie(res);
+
       res.redirect(challengeToken ? verificationRestartLoginPath() : "/login");
+
       return;
     }
 
@@ -134,49 +141,60 @@ export function createAuthRouter(deps: Dependencies): Router {
         success: false,
         failureReason: "too many recovery attempts",
       });
+
       res
         .status(429)
         .type("html")
         .send(
           renderMfaRecoveryPage("Too many recovery attempts. Try again later."),
         );
+
       return;
     }
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       recordRecoveryAttempt(db, email, user?.id ?? null, false);
+
       logEvent("mfa_recovery_attempt", {
         email,
         userId: user?.id,
         success: false,
         failureReason: !user ? "email not found" : "password mismatch",
       });
+
       res
         .status(401)
         .type("html")
         .send(renderMfaRecoveryPage("Invalid recovery details."));
+
       return;
     }
 
     if (!verifyAndConsumeBackupCode(db, user.id, backupCode)) {
       recordRecoveryAttempt(db, email, user.id, false);
+
       logEvent("mfa_recovery_attempt", {
         email: user.email,
         userId: user.id,
         success: false,
         failureReason: "backup code rejected",
       });
+
       res
         .status(401)
         .type("html")
         .send(renderMfaRecoveryPage("Invalid recovery details."));
+
       return;
     }
 
     const challengeToken = getTotpLoginChallengeToken(req.header("cookie"));
+
     abandonTotpLoginChallenge(db, req.header("cookie"));
     clearTotpSecret(db, user.id);
+
     const session = createSession(db, user.id);
+
     recordRecoveryAttempt(db, user.email, user.id, true);
 
     logEvent("mfa_recovery_attempt", {
@@ -186,6 +204,7 @@ export function createAuthRouter(deps: Dependencies): Router {
     });
 
     setSessionCookie(res, session);
+
     if (challengeToken) {
       clearTotpLoginChallengeCookie(res);
     }
@@ -206,20 +225,25 @@ export function createAuthRouter(deps: Dependencies): Router {
         failureReason: !user ? "email not found" : "password mismatch",
         returnTo,
       });
+
       res
         .status(401)
         .type("html")
         .send(renderLoginPage("Invalid email or password", returnTo));
+
       return;
     }
 
     const challengeToken = getTotpLoginChallengeToken(req.header("cookie"));
+
     abandonTotpLoginChallenge(db, req.header("cookie"));
 
     if (user.has_totp) {
       const challenge = createTotpLoginChallenge(db, user.id, returnTo);
+
       setTotpLoginChallengeCookie(res, challenge);
       res.redirect("/login/totp");
+
       return;
     }
 
@@ -235,6 +259,7 @@ export function createAuthRouter(deps: Dependencies): Router {
     });
 
     setSessionCookie(res, session);
+
     if (challengeToken) {
       clearTotpLoginChallengeCookie(res);
     }
@@ -250,10 +275,13 @@ export function createAuthRouter(deps: Dependencies): Router {
 
   router.post("/login/totp", (req, res) => {
     const requestedReturnTo = String(req.body.returnTo ?? "/");
+
     const challengeToken = getTotpLoginChallengeToken(req.header("cookie"));
+
     const challenge = challengeToken
       ? findTotpLoginChallenge(db, challengeToken)
       : undefined;
+
     if (!challengeToken || !challenge) {
       clearTotpLoginChallengeCookie(res);
       res.redirect(verificationRestartLoginPath(requestedReturnTo));
@@ -261,9 +289,11 @@ export function createAuthRouter(deps: Dependencies): Router {
     }
 
     const user = findUserById(db, challenge.user_id);
+
     const totpSecret = user
       ? getTotpSecret(db, user.id, deps.keyring)
       : undefined;
+
     if (!user || !totpSecret) {
       deleteTotpLoginChallenge(db, challengeToken);
       clearTotpLoginChallengeCookie(res);
@@ -272,11 +302,13 @@ export function createAuthRouter(deps: Dependencies): Router {
     }
 
     const mfaCode = String(req.body.mfaCode ?? "").trim();
+
     if (!verifyAndConsumeTotpCode(db, user.id, mfaCode, totpSecret)) {
       const challengeExhausted = recordTotpLoginChallengeFailure(
         db,
         challengeToken,
       );
+
       logAuthenticationEvent(req, res, "login_attempt", {
         email: user.email,
         userId: user.id,
@@ -284,6 +316,7 @@ export function createAuthRouter(deps: Dependencies): Router {
         failureReason: "totp code mismatch",
         returnTo: challenge.return_to,
       });
+
       if (challengeExhausted) {
         clearTotpLoginChallengeCookie(res);
         res.redirect(verificationRestartLoginPath(challenge.return_to));
@@ -299,10 +332,12 @@ export function createAuthRouter(deps: Dependencies): Router {
             "Authenticator code is incorrect.",
           ),
         );
+
       return;
     }
 
     deleteTotpLoginChallenge(db, challengeToken);
+
     const session = createSession(db, user.id);
 
     logAuthenticationEvent(req, res, "login_attempt", {
@@ -316,6 +351,7 @@ export function createAuthRouter(deps: Dependencies): Router {
 
     setSessionCookie(res, session);
     clearTotpLoginChallengeCookie(res);
+
     res.redirect(challenge.return_to);
   });
 
@@ -334,6 +370,7 @@ export function createAuthRouter(deps: Dependencies): Router {
         .status(400)
         .type("html")
         .send(renderSignupPage("All fields are required"));
+
       return;
     }
 
@@ -346,6 +383,7 @@ export function createAuthRouter(deps: Dependencies): Router {
             `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
           ),
         );
+
       return;
     }
 
@@ -358,6 +396,7 @@ export function createAuthRouter(deps: Dependencies): Router {
             `Password must not exceed ${MAX_PASSWORD_LENGTH} characters`,
           ),
         );
+
       return;
     }
 
@@ -366,15 +405,19 @@ export function createAuthRouter(deps: Dependencies): Router {
         .status(409)
         .type("html")
         .send(renderSignupPage("An account already exists for that email"));
+
       return;
     }
 
     const user = await createUser(db, email, displayName, password);
+
     const session = createSession(db, user.id);
 
     const challengeToken = getTotpLoginChallengeToken(req.header("cookie"));
+
     abandonTotpLoginChallenge(db, req.header("cookie"));
     setSessionCookie(res, session);
+
     if (challengeToken) {
       clearTotpLoginChallengeCookie(res);
     }
@@ -388,7 +431,9 @@ export function createAuthRouter(deps: Dependencies): Router {
     if (current) {
       revokeSession(db, current.session.token);
     }
+
     const challengeToken = getTotpLoginChallengeToken(req.header("cookie"));
+
     abandonTotpLoginChallenge(db, req.header("cookie"));
     clearSessionCookie(res);
 
@@ -413,12 +458,15 @@ export function createAuthRouter(deps: Dependencies): Router {
         success: false,
         failureReason: "email not found",
       });
+
       res.type("html").send(renderPasswordResetEmailNotFoundPage());
+
       return;
     }
 
     const { token } = createPasswordResetToken(db, user.id);
     const resetLink = `${appOrigin}/password-reset/${token}`;
+
     if (new URL(appOrigin).hostname === "localhost") {
       console.log(`Bear Mail to ${email}:\nReset your password: ${resetLink}`);
     }
@@ -430,6 +478,7 @@ export function createAuthRouter(deps: Dependencies): Router {
       resetToken: token,
       resetLink,
     });
+
     res
       .type("html")
       .send(renderPasswordResetRequestConfirmationPage(resetLink));
@@ -437,7 +486,8 @@ export function createAuthRouter(deps: Dependencies): Router {
 
   router.get("/password-reset/:token", (req, res) => {
     const token = String(req.params.token ?? "");
-    const resetToken = findPasswordResetToken(db, token);
+
+    const resetToken = validatePasswordResetToken(db, token);
 
     if (!resetToken) {
       res
@@ -446,6 +496,7 @@ export function createAuthRouter(deps: Dependencies): Router {
         .send(
           renderPasswordResetForm(token, "Reset link not found or expired"),
         );
+
       return;
     }
 
@@ -455,7 +506,8 @@ export function createAuthRouter(deps: Dependencies): Router {
   router.post("/password-reset/:token", async (req, res) => {
     const token = String(req.params.token ?? "");
     const password = String(req.body.password ?? "");
-    const resetToken = findPasswordResetToken(db, token);
+
+    const resetToken = validatePasswordResetToken(db, token);
 
     if (!resetToken) {
       res
@@ -464,15 +516,18 @@ export function createAuthRouter(deps: Dependencies): Router {
         .send(
           renderPasswordResetForm(token, "Reset link not found or expired"),
         );
+
       return;
     }
 
     const user = findUserById(db, resetToken.user_id);
+
     if (!user) {
       res
         .status(404)
         .type("html")
         .send(renderPasswordResetForm(token, "Account not found"));
+
       return;
     }
 
@@ -486,6 +541,7 @@ export function createAuthRouter(deps: Dependencies): Router {
             `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
           ),
         );
+
       return;
     }
 
@@ -499,11 +555,18 @@ export function createAuthRouter(deps: Dependencies): Router {
             `Password must not exceed ${MAX_PASSWORD_LENGTH} characters`,
           ),
         );
+
       return;
     }
 
     const passwordHash = await hashPassword(password);
-    const passwordResetSucceeded = true;
+
+    const passwordResetSucceeded = resetPasswordWithToken(
+      db,
+      token,
+      passwordHash,
+    );
+
     if (!passwordResetSucceeded) {
       res
         .status(404)
@@ -511,20 +574,24 @@ export function createAuthRouter(deps: Dependencies): Router {
         .send(
           renderPasswordResetForm(token, "Reset link not found or expired"),
         );
+
       return;
     }
-
-    await updateUserPassword(db, user.id, passwordHash);
 
     res.type("html").send(renderPasswordResetCompletePage(user.email));
   });
 
   function verificationRestartLoginPath(returnTo: unknown = "/"): string {
-    const params = new URLSearchParams({ verification: "restart" });
+    const params = new URLSearchParams({
+      verification: "restart",
+    });
+
     const returnPath = String(returnTo);
+
     if (returnPath !== "/") {
       params.set("returnTo", returnPath);
     }
+
     return `/login?${params}`;
   }
 

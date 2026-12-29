@@ -39,5 +39,11 @@ export function verifyAndConsumeTotpCode(
   code: string,
   secret: string,
 ): boolean {
-  return verifyTotpCode(code, secret);
+  if (!verifyTotpCode(code, secret)) {
+    return false;
+  }
+
+  const timeStep = Math.floor(Date.now() / 30_000);
+
+  return consumeTotpTimeStep(_db, _userId, timeStep);
 }

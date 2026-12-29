@@ -8,6 +8,8 @@ import {
   listOrdersForUser,
 } from "../orders/index.ts";
 import { listAllProducts } from "../products.ts";
+import { findApiKey } from "../auth/apiKeys.ts";
+import { error } from "node:console";
 
 export function createApiRouter(deps: Dependencies): Router {
   const { db } = deps;
@@ -50,6 +52,19 @@ export function createApiRouter(deps: Dependencies): Router {
   });
 
   router.get("/api/integrations/warehouse/orders", (_req, res) => {
+    const apiKey = _req.header("x-api-key");
+    const key = apiKey ? findApiKey(db, apiKey) : undefined;
+
+    if (!key) {
+      res.status(401).json({ error: "Key is missing or invalid" });
+      return;
+    }
+
+    if (key.scope !== "orders:read") {
+      res.status(403).json({ error: "API key scope is not allowed" });
+      return;
+    }
+
     const orders = listAllOrders(db).map((order) => ({
       id: order.id,
       status: order.status,

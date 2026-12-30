@@ -42,7 +42,7 @@ export function createOrdersRouter(deps: Dependencies): Router {
     }
 
     const order = findOrderById(db, orderId);
-    if (!order) {
+    if (!order || current.user.id !== order?.user_id) {
       sendErrorPage(
         res,
         404,
